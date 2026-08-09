@@ -1,0 +1,3 @@
+# Intentionally minimal. Keeping local behavior aligned with docker-compose.yml
+# makes the same stack portable to Dokploy without Visual Studio-only mounts.
+services: {}

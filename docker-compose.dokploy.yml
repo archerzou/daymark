@@ -1,0 +1,82 @@
+services:
+  web-ui:
+    build:
+      context: ./src/Web.App
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      API_UPSTREAM: http://web-api:8080
+    expose:
+      - "80"
+    depends_on:
+      web-api:
+        condition: service_healthy
+    networks:
+      - default
+      - dokploy-network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=dokploy-network"
+      - "traefik.http.routers.daymark-ui.rule=Host(`${APP_DOMAIN:?APP_DOMAIN is required}`)"
+      - "traefik.http.routers.daymark-ui.entrypoints=websecure"
+      - "traefik.http.routers.daymark-ui.tls.certResolver=letsencrypt"
+      - "traefik.http.services.daymark-ui.loadbalancer.server.port=80"
+
+  web-api:
+    build:
+      context: .
+      dockerfile: src/Web.Api/Dockerfile
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: 8080
+      ConnectionStrings__Database: Host=postgres;Port=5432;Database=${POSTGRES_DB:-daymark};Username=${POSTGRES_USER:-daymark};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required};Include Error Detail=false
+      Jwt__Secret: ${JWT_SECRET:?JWT_SECRET is required}
+      Jwt__Issuer: ${JWT_ISSUER:-daymark-api}
+      Jwt__Audience: ${JWT_AUDIENCE:-daymark-ui}
+      Jwt__ExpirationInMinutes: ${JWT_EXPIRATION_MINUTES:-60}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://observability:4317
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      observability:
+        condition: service_started
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-daymark}
+      POSTGRES_USER: ${POSTGRES_USER:-daymark}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  observability:
+    image: grafana/otel-lgtm:0.29.1
+    restart: unless-stopped
+    expose:
+      - "3000"
+      - "4317"
+      - "4318"
+
+volumes:
+  postgres-data:
+
+networks:
+  dokploy-network:
+    external: true
